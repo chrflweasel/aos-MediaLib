@@ -129,6 +129,7 @@ public class AutoScrapeService extends Service implements DefaultLifecycleObserv
             VideoStore.Video.VideoColumns.ARCHOS_MEDIA_SCRAPER_ID,
             VideoStore.Video.VideoColumns.ARCHOS_MEDIA_SCRAPER_TYPE,
             VideoStore.Video.VideoColumns.SCRAPER_VIDEO_ONLINE_ID,
+            VideoStore.Video.VideoColumns.SCRAPER_S_ONLINE_ID,
             VideoStore.Video.VideoColumns.SCRAPER_E_SEASON,
             VideoStore.Video.VideoColumns.SCRAPER_E_EPISODE,
             VideoStore.Video.VideoColumns.SCRAPER_S_NAME
@@ -1068,9 +1069,10 @@ public class AutoScrapeService extends Service implements DefaultLifecycleObserv
                                     boolean searchOnline = true;
                                     if (log.isTraceEnabled()) log.trace("startScraping: rescraping all");
                                     long videoID = cursor.getLong(cursor.getColumnIndexOrThrow(VideoStore.Video.VideoColumns.SCRAPER_VIDEO_ONLINE_ID));
+                                    long showOnlineID = cursor.getLong(cursor.getColumnIndexOrThrow(VideoStore.Video.VideoColumns.SCRAPER_S_ONLINE_ID));
                                     final int scraperType = cursor.getInt(cursor.getColumnIndexOrThrow(VideoStore.Video.VideoColumns.ARCHOS_MEDIA_SCRAPER_TYPE));
                                     //This I have NEVER SEEN WORK! Always scrapes as an unknown, lets prove me wrong or this gets the chop too!
-                                    if (scraperType == BaseTags.TV_SHOW && videoID > 0) {
+                                    if (scraperType == BaseTags.TV_SHOW && showOnlineID > 0) {
                                         // get the whole season
                                         long season = cursor.getLong(cursor.getColumnIndexOrThrow(VideoStore.Video.VideoColumns.SCRAPER_E_SEASON));
                                         long episode = cursor.getLong(cursor.getColumnIndexOrThrow(VideoStore.Video.VideoColumns.SCRAPER_E_EPISODE));
@@ -1087,8 +1089,8 @@ public class AutoScrapeService extends Service implements DefaultLifecycleObserv
                                             b.putBoolean(Scraper.ITEM_REQUEST_REFRESH_SHOW_METADATA, true);
                                         }
 
-                                        if (log.isTraceEnabled()) log.trace("startScraping: rescraping episode for tvId {}, season {}, episode {}", videoID, season, episode);
-                                        SearchResult searchResult = new SearchResult(SearchResult.tvshow, title, (int) videoID);
+                                        if (log.isTraceEnabled()) log.trace("startScraping: rescraping episode for tvId {}, season {}, episode {}", showOnlineID, season, episode);
+                                        SearchResult searchResult = new SearchResult(SearchResult.tvshow, title, (int) showOnlineID);
                                         searchResult.setFile(fileUri);
                                         if (shouldRescrapAll && batchShowScraper == null) {
                                             batchShowScraper = new ShowScraper4(AutoScrapeService.this);
@@ -1103,7 +1105,7 @@ public class AutoScrapeService extends Service implements DefaultLifecycleObserv
                                         searchExtra.putString(ShowUtils.EPNUM, String.valueOf(episode));
                                         searchResult.setExtra(searchExtra);
                                         result = ShowScraper4.getDetails(searchResult, b);
-                                    } else if (scraperType == BaseTags.MOVIE) {
+                                    } else if (scraperType == BaseTags.MOVIE && videoID > 0) {
                                         if (log.isTraceEnabled()) log.trace("startScraping: rescraping movie {}", videoID);
                                         SearchResult searchResult = new SearchResult(SearchResult.movie, title, (int) videoID);
                                         searchResult.setFile(fileUri);
@@ -1437,7 +1439,8 @@ public class AutoScrapeService extends Service implements DefaultLifecycleObserv
             VideoStore.Video.VideoColumns.ARCHOS_MEDIA_SCRAPER_ID + ">0 AND " + WHERE_BASE;
 
     private static final String WHERE_SCRAPED_ALL =
-            VideoStore.Video.VideoColumns.ARCHOS_MEDIA_SCRAPER_ID + ">=0 AND " + WHERE_BASE;
+            "(" + VideoStore.Video.VideoColumns.ARCHOS_MEDIA_SCRAPER_ID + ">=0 OR " +
+                    VideoStore.Video.VideoColumns.ARCHOS_MEDIA_SCRAPER_ID + "=" + SCRAPER_ID_AUTO_NOT_FOUND + ") AND " + WHERE_BASE;
 
     private static final String WHERE_MOVIES =
             VideoStore.Video.VideoColumns.ARCHOS_MEDIA_SCRAPER_ID + ">=0 AND " +
