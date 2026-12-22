@@ -274,6 +274,45 @@ public class AutoScrapeService extends Service implements DefaultLifecycleObserv
         return episodeTags;
     }
 
+    /**
+     * Keeps matched TV show metadata when TMDb lacks the specific episode number (e.g. s1e41+),
+     * or falls back to a deterministic local placeholder show when TMDb returned no match.
+     */
+    static ScrapeDetailResult resolveUnmatchedTvEpisodeResult(
+            ScrapeDetailResult result, SearchInfo searchInfo, Uri fileUri) {
+        if (result != null && (result.status == ScrapeStatus.ERROR
+                || result.status == ScrapeStatus.ERROR_NETWORK
+                || result.status == ScrapeStatus.ERROR_NO_NETWORK)) {
+            return result;
+        }
+        if (result != null && result.tag instanceof EpisodeTags) {
+            EpisodeTags ep = (EpisodeTags) result.tag;
+            if ((ep.getTitle() == null || ep.getTitle().isEmpty()) && ep.getShowTags() != null) {
+                ep.setTitle(String.format(Locale.ROOT, "S%02dE%02d",
+                        Math.max(0, ep.getSeason()), Math.max(0, ep.getEpisode())));
+                if ((ep.getPosters() == null || ep.getPosters().isEmpty())
+                        && ep.getShowTags().getPosters() != null
+                        && !ep.getShowTags().getPosters().isEmpty()) {
+                    ep.setPosters(ep.getShowTags().getPosters());
+                }
+            }
+            return result;
+        }
+        if ((result == null || result.tag == null || result.tag.getTitle() == null)
+                && searchInfo instanceof TvShowSearchInfo) {
+            EpisodeTags placeholder = buildLocalPlaceholderEpisodeTags((TvShowSearchInfo) searchInfo, fileUri);
+            if (placeholder != null) {
+                if (log.isDebugEnabled()) log.debug("resolveUnmatchedTvEpisodeResult: grouping unmatched episode under local show '{}' (onlineId={}, S{}E{})",
+                        placeholder.getShowTags().getTitle(),
+                        placeholder.getShowTags().getOnlineId(),
+                        placeholder.getSeason(),
+                        placeholder.getEpisode());
+                return new ScrapeDetailResult(placeholder, false, null, ScrapeStatus.OKAY, null);
+            }
+        }
+        return result;
+    }
+
     private static void clearPostScanPendingIfNoWorker(Context context) {
         if (sScrapeWorker.get() == null) {
             LoaderUtils.clearPostScanScrapePending(context);
@@ -1124,21 +1163,7 @@ public class AutoScrapeService extends Service implements DefaultLifecycleObserv
                                         searchInfo.aggressiveScan = shouldRescanOnlyNotFound;
                                         searchInfo.scrapeFromDB = shouldScrapeFromDB;
                                         result = scraper.getAutoDetails(searchInfo);                //SEARCH FOR MOVIE!
-                                        if ((result == null || result.tag == null)
-                                                && (result == null || (result.status != ScrapeStatus.ERROR
-                                                && result.status != ScrapeStatus.ERROR_NETWORK
-                                                && result.status != ScrapeStatus.ERROR_NO_NETWORK))
-                                                && searchInfo instanceof TvShowSearchInfo) {
-                                            EpisodeTags placeholder = buildLocalPlaceholderEpisodeTags((TvShowSearchInfo) searchInfo, fileUri);
-                                            if (placeholder != null) {
-                                                if (log.isDebugEnabled()) log.debug("startScraping: grouping unmatched episode under local show '{}' (onlineId={}, S{}E{})",
-                                                        placeholder.getShowTags().getTitle(),
-                                                        placeholder.getShowTags().getOnlineId(),
-                                                        placeholder.getSeason(),
-                                                        placeholder.getEpisode());
-                                                result = new ScrapeDetailResult(placeholder, false, null, ScrapeStatus.OKAY, null);
-                                            }
-                                        }
+                                        result = resolveUnmatchedTvEpisodeResult(result, searchInfo, fileUri);
                                         if (log.isTraceEnabled()) log.trace("startScraping: {} {}", ((result.tag != null) ? result.tag.getTitle() : null), ((result.tag != null) ? result.tag.getOnlineId() : null));
                                     }
 

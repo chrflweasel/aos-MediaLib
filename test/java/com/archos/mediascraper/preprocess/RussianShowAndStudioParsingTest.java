@@ -20,6 +20,9 @@ import android.net.Uri;
 
 import com.archos.mediascraper.AutoScrapeService;
 import com.archos.mediascraper.EpisodeTags;
+import com.archos.mediascraper.ScrapeDetailResult;
+import com.archos.mediascraper.ScrapeStatus;
+import com.archos.mediascraper.ShowTags;
 
 import androidx.test.core.app.ApplicationProvider;
 
@@ -201,6 +204,49 @@ public class RussianShowAndStudioParsingTest {
                 AutoScrapeService.computeLocalShowOnlineId("lego city"));
         assertNotEquals(ep2.getShowTags().getOnlineId(),
                 AutoScrapeService.computeLocalShowOnlineId("Аватар Семь пристанищ"));
+    }
+
+    @Test
+    public void preservesMatchedShowWhenTmdbSeasonLacksHighEpisodeNumber() {
+        Uri uri = Uri.parse("file:///storage/emulated/0/Movies/Paddington/the adventures of paddington bear s1e41 360p fckaq.mp4");
+        TvShowSearchInfo info = assertTvShow(uri.toString(), "the adventures of paddington bear", 1, 41);
+
+        ShowTags showTags = new ShowTags();
+        showTags.setOnlineId(11732L);
+        showTags.setTitle("The Adventures of Paddington Bear");
+        EpisodeTags unmatchedEp = new EpisodeTags();
+        unmatchedEp.setShowTags(showTags);
+        unmatchedEp.setSeason(1);
+        unmatchedEp.setEpisode(41);
+        unmatchedEp.setTitle(null);
+
+        ScrapeDetailResult input = new ScrapeDetailResult(unmatchedEp, false, null, ScrapeStatus.OKAY, null);
+        // Simulate AutoScrapeService fallback when TMDb returns the show but lacks episode 41.
+        // Call via reflection because resolveUnmatchedTvEpisodeResult is package-private in mediascraper.
+        ScrapeDetailResult resolved = invokeResolve(input, info, uri);
+        assertNotNull(resolved);
+        assertTrue(resolved.tag instanceof EpisodeTags);
+        EpisodeTags out = (EpisodeTags) resolved.tag;
+        assertEquals(11732L, out.getShowTags().getOnlineId());
+        assertEquals("The Adventures of Paddington Bear", out.getShowTags().getTitle());
+        assertEquals("S01E41", out.getTitle());
+
+        // Network errors must not produce a local placeholder.
+        ScrapeDetailResult netErr = new ScrapeDetailResult(null, false, null, ScrapeStatus.ERROR_NETWORK, null);
+        ScrapeDetailResult netResolved = invokeResolve(netErr, info, uri);
+        assertNull(netResolved.tag);
+        assertEquals(ScrapeStatus.ERROR_NETWORK, netResolved.status);
+    }
+
+    private static ScrapeDetailResult invokeResolve(ScrapeDetailResult result, SearchInfo info, Uri fileUri) {
+        try {
+            java.lang.reflect.Method m = AutoScrapeService.class.getDeclaredMethod(
+                    "resolveUnmatchedTvEpisodeResult", ScrapeDetailResult.class, SearchInfo.class, Uri.class);
+            m.setAccessible(true);
+            return (ScrapeDetailResult) m.invoke(null, result, info, fileUri);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
     }
 
     @Test
