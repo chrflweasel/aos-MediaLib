@@ -57,6 +57,7 @@ import com.archos.mediaprovider.video.WrapperChannelManager;
 import com.archos.mediascraper.ShowUtils;
 import com.archos.mediascraper.preprocess.SearchInfo;
 import com.archos.mediascraper.preprocess.SearchPreprocessor;
+import com.archos.mediascraper.preprocess.TvShowSearchInfo;
 import com.archos.mediascraper.xml.MovieScraper3;
 import com.archos.mediascraper.xml.ShowScraper4;
 
@@ -207,6 +208,69 @@ public class AutoScrapeService extends Service implements DefaultLifecycleObserv
             clearPostScanPendingIfNoWorker(context);
             log.warn("startService: Failed to start AutoScrapeService - timing or background restriction issue", e);
         }
+    }
+
+    /**
+     * Resumes auto-scraping when a previous run was interrupted and persisted the dirty flag.
+     */
+    public static void resumeIfDirty(Context context) {
+        if (context == null) return;
+        Context appContext = context.getApplicationContext();
+        if (!isEnable(appContext) || LoaderUtils.getScrapeInProgress()) return;
+        boolean dirty = PreferenceManager.getDefaultSharedPreferences(appContext)
+                .getBoolean(PREF_IS_SCRAPE_DIRTY, false);
+        if (dirty) {
+            if (log.isDebugEnabled()) log.debug("resumeIfDirty: dirty scrape state detected, restarting AutoScrapeService");
+            startService(appContext);
+        }
+    }
+
+    public static boolean isLocalPlaceholderOnlineId(long onlineId) {
+        return onlineId <= -1000L;
+    }
+
+    /**
+     * Computes a deterministic negative show onlineId so unmatched episodes sharing the same
+     * cleaned show title are grouped under a single local TV show entry without colliding with
+     * TMDb IDs (> 0) or sentinel values (0, -1, -2).
+     */
+    public static long computeLocalShowOnlineId(String showTitle) {
+        String normalized = showTitle == null ? "" : showTitle.trim().toLowerCase(Locale.ROOT);
+        long hash = 1125899906842597L;
+        for (int i = 0; i < normalized.length(); i++) {
+            hash = 31L * hash + normalized.charAt(i);
+        }
+        return -(1000L + Math.abs(hash % 1_999_990_000L));
+    }
+
+    /**
+     * Builds placeholder EpisodeTags/ShowTags for a parsed TV episode that TMDb did not match,
+     * allowing users to open the grouped show card and re-identify all episodes in one action.
+     */
+    public static EpisodeTags buildLocalPlaceholderEpisodeTags(TvShowSearchInfo tvInfo, Uri fileUri) {
+        if (tvInfo == null) return null;
+        String rawName = tvInfo.getShowName();
+        if (rawName == null) return null;
+        String showTitle = rawName.trim();
+        if (showTitle.length() < 2) return null;
+        int season = Math.max(0, tvInfo.getSeason());
+        int episode = Math.max(0, tvInfo.getEpisode());
+        if (season <= 0 && episode <= 0) return null;
+
+        ShowTags showTags = new ShowTags();
+        showTags.setTitle(showTitle);
+        showTags.setOnlineId(computeLocalShowOnlineId(showTitle));
+
+        EpisodeTags episodeTags = new EpisodeTags();
+        episodeTags.setShowTags(showTags);
+        episodeTags.setSeason(season);
+        episodeTags.setEpisode(episode);
+        episodeTags.setTitle(String.format(Locale.ROOT, "S%02dE%02d", season, episode));
+        episodeTags.setOnlineId(-1L);
+        if (fileUri != null) {
+            episodeTags.setFile(fileUri);
+        }
+        return episodeTags;
     }
 
     private static void clearPostScanPendingIfNoWorker(Context context) {
@@ -1006,7 +1070,7 @@ public class AutoScrapeService extends Service implements DefaultLifecycleObserv
                                     long videoID = cursor.getLong(cursor.getColumnIndexOrThrow(VideoStore.Video.VideoColumns.SCRAPER_VIDEO_ONLINE_ID));
                                     final int scraperType = cursor.getInt(cursor.getColumnIndexOrThrow(VideoStore.Video.VideoColumns.ARCHOS_MEDIA_SCRAPER_TYPE));
                                     //This I have NEVER SEEN WORK! Always scrapes as an unknown, lets prove me wrong or this gets the chop too!
-                                    if (scraperType == BaseTags.TV_SHOW) {
+                                    if (scraperType == BaseTags.TV_SHOW && videoID > 0) {
                                         // get the whole season
                                         long season = cursor.getLong(cursor.getColumnIndexOrThrow(VideoStore.Video.VideoColumns.SCRAPER_E_SEASON));
                                         long episode = cursor.getLong(cursor.getColumnIndexOrThrow(VideoStore.Video.VideoColumns.SCRAPER_E_EPISODE));
@@ -1058,6 +1122,21 @@ public class AutoScrapeService extends Service implements DefaultLifecycleObserv
                                         searchInfo.aggressiveScan = shouldRescanOnlyNotFound;
                                         searchInfo.scrapeFromDB = shouldScrapeFromDB;
                                         result = scraper.getAutoDetails(searchInfo);                //SEARCH FOR MOVIE!
+                                        if ((result == null || result.tag == null)
+                                                && (result == null || (result.status != ScrapeStatus.ERROR
+                                                && result.status != ScrapeStatus.ERROR_NETWORK
+                                                && result.status != ScrapeStatus.ERROR_NO_NETWORK))
+                                                && searchInfo instanceof TvShowSearchInfo) {
+                                            EpisodeTags placeholder = buildLocalPlaceholderEpisodeTags((TvShowSearchInfo) searchInfo, fileUri);
+                                            if (placeholder != null) {
+                                                if (log.isDebugEnabled()) log.debug("startScraping: grouping unmatched episode under local show '{}' (onlineId={}, S{}E{})",
+                                                        placeholder.getShowTags().getTitle(),
+                                                        placeholder.getShowTags().getOnlineId(),
+                                                        placeholder.getSeason(),
+                                                        placeholder.getEpisode());
+                                                result = new ScrapeDetailResult(placeholder, false, null, ScrapeStatus.OKAY, null);
+                                            }
+                                        }
                                         if (log.isTraceEnabled()) log.trace("startScraping: {} {}", ((result.tag != null) ? result.tag.getTitle() : null), ((result.tag != null) ? result.tag.getOnlineId() : null));
                                     }
 
@@ -1103,8 +1182,11 @@ public class AutoScrapeService extends Service implements DefaultLifecycleObserv
                                             if (log.isTraceEnabled() && result.tag.getTitle() != null)
                                                 log.trace("startScraping: info {}", result.tag.getTitle());
 
-                                            //Export the NFO tag if set in prefs (unless we got this from NFO!)
-                                            if (exportContext != null) {
+                                            boolean isLocalPlaceholder = result.tag instanceof EpisodeTags
+                                                    && ((EpisodeTags) result.tag).getShowTags() != null
+                                                    && isLocalPlaceholderOnlineId(((EpisodeTags) result.tag).getShowTags().getOnlineId());
+                                            //Export the NFO tag if set in prefs (unless we got this from NFO or it is a local placeholder!)
+                                            if (exportContext != null && !isLocalPlaceholder) {
                                                 // also auto-export all the data
                                                 if (fileUri != null) {
                                                     try {

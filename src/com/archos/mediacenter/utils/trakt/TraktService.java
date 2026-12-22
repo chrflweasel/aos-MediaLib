@@ -1212,7 +1212,9 @@ public class TraktService extends Service implements DefaultLifecycleObserver {
                     final long lastTimePlayed = c.getLong(lastPlayedIdx);
                     final int id = c.getInt(idIdx);
 
-                    if (sOnlineId != null && eSeasonNr >= 0 && eEpisodeNr >= 0 && tmdbId != null) {
+                    if (sOnlineId != null && !sOnlineId.startsWith("-") && !"0".equals(sOnlineId)
+                            && eSeasonNr >= 0 && eEpisodeNr >= 0
+                            && tmdbId != null && !tmdbId.startsWith("-") && !"0".equals(tmdbId)) {
                         if (sOnlineIdPrev == null || !sOnlineIdPrev.equals(sOnlineId)) {
                             Trakt.Status status = syncFlushEpisodeList(library, param, episodeList, cr, inBuilder != null ? inBuilder.get() : null, toMark);
                             if (status == Trakt.Status.ERROR_NETWORK) {

@@ -61,11 +61,11 @@ class TvShowPathMatcher implements InputMatcher {
     private static final String NOT_SLASH_LAZY = "[^/]*?"; // lazy
     private static final String NOT_SLASH_GREEDY = "[^/]*+"; // lazy
     private static final String PREVIOUS_NOT_LETTER = "(?<!\\p{L})";
-    private static final String CASE_INSENSITIVE = "(?i)";
+    private static final String CASE_INSENSITIVE = "(?iu)";
     private static final String WHATEVER = ".*";
     private static final String SLASH = "/";
-    private static final String SEASON = "(?:S|SEAS|SEASON)";
-    private static final String EPISODE = "(?:E|EP|EPISODE)";
+    private static final String SEASON = "(?:S|SEAS|SEASON|СЕЗОН|СЕЗ)";
+    private static final String EPISODE = "(?:E|EP|EPISODE|СЕРИЯ|СЕРИИ|СЕР|ЭПИЗОД|ЭП)";
     private static final String SEASON_NUMBER = "20\\d{2}|\\d{1,2}";
     // for episodes beyond 999 (e.g. 1000) we need to allow 4 digits but force the first digit to be 1 to avoid year matching
     private static final String EPISODE_NUMBER = "1?\\d{1,3}";

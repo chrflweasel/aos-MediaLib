@@ -20,6 +20,7 @@ import android.util.Pair;
 
 import com.archos.filecorelibrary.FileUtils;
 import com.archos.mediascraper.preprocess.ParseUtils;
+import com.archos.mediascraper.preprocess.ReleaseStudioCleaner;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -70,17 +71,31 @@ public final class ShowUtils {
     private static final String SEP_OPTIONAL = "[[\\p{Punct}&&[^()]]\\s]*+";
     private static final String SEP_MANDATORY = "[[\\p{Punct}&&[^()]]\\s]++";
 
+    private static final int REGEX_FLAGS = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
+    private static final String SEASON_KW = "(?:s|seas|season|сезон|сез)";
+    private static final String EPISODE_KW = "(?:e|ep|episode|серия|серии|сер|эпизод|эп)";
+    private static final String RU_SEASON_KW = "(?:сезон|сез)";
+    private static final String RU_EPISODE_KW = "(?:серия|серии|сер|эпизод|эп)";
+    private static final Pattern PRE_CLEAN_PAREN_TAGS =
+            Pattern.compile("\\(\\s*(?:(?:18|16|12|6|0)\\+|официальный)\\s*\\)", REGEX_FLAGS);
+
     // Name patterns where the show is present first. Examples below.
     private static final Pattern[] patternsShowFirst = {
             // almost anything that has S 00 E 00 in it and recognize shows with year as season number
-            // take 20xx or 19xx or xx as season number
-            Pattern.compile("(.+?)" + SEP_MANDATORY + "(?:s|seas|season)" + SEP_OPTIONAL + "(20\\d{2}|19\\d{2}|\\d{1,2})" + SEP_OPTIONAL + "(?:e|ep|episode)" + SEP_OPTIONAL + "(1?\\d{1,3})(?!\\d).*", Pattern.CASE_INSENSITIVE),
+            // take 20xx or 19xx or xx as season number (including Russian "Сезон 1 - Эпизод 1", "сезон 01 серия 01")
+            Pattern.compile("(.+?)" + SEP_MANDATORY + SEASON_KW + SEP_OPTIONAL + "(20\\d{2}|19\\d{2}|\\d{1,2})" + SEP_OPTIONAL + EPISODE_KW + SEP_OPTIONAL + "(1?\\d{1,3})(?!\\d).*", REGEX_FLAGS),
             // [S]x[E] bracket format like Show.[13x07]
-            Pattern.compile("(.+?)" + SEP_OPTIONAL + "(?:\\[)" + SEP_OPTIONAL + "(\\d{1,3})" + SEP_OPTIONAL + "(?:x)" + SEP_OPTIONAL + "(\\d{1,3})" + SEP_OPTIONAL + "(?:\\])" + SEP_OPTIONAL + ".*", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("(.+?)" + SEP_OPTIONAL + "(?:\\[)" + SEP_OPTIONAL + "(\\d{1,3})" + SEP_OPTIONAL + "(?:x)" + SEP_OPTIONAL + "(\\d{1,3})" + SEP_OPTIONAL + "(?:\\])" + SEP_OPTIONAL + ".*", REGEX_FLAGS),
             // almost anything that has 00 x 00, note mandatory separator to fixe detection of movies 5.1x264 as Season 1 episode 264
-            Pattern.compile("(.+?)" + SEP_MANDATORY + "(20\\d{2}|19\\d{2}|\\d{1,2})" + SEP_OPTIONAL + "x" + SEP_MANDATORY + "(1?\\d{1,3})(?!\\d).*", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("(.+?)" + SEP_MANDATORY + "(20\\d{2}|19\\d{2}|\\d{1,2})" + SEP_OPTIONAL + "x" + SEP_MANDATORY + "(1?\\d{1,3})(?!\\d).*", REGEX_FLAGS),
             // special case to avoid x264 or x265
-            Pattern.compile("(.+?)" + SEP_MANDATORY + "(20\\d{2}|19\\d{2}|\\d{1,2})" + SEP_OPTIONAL + "x" + SEP_OPTIONAL + "(?!(?:264|265|720))(1?\\d{1,3})(?!\\d).*", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("(.+?)" + SEP_MANDATORY + "(20\\d{2}|19\\d{2}|\\d{1,2})" + SEP_OPTIONAL + "x" + SEP_OPTIONAL + "(?!(?:264|265|720))(1?\\d{1,3})(?!\\d).*", REGEX_FLAGS),
+            // Russian number-before-keyword formats: "1 сезон 5 серия", "01 сезон - 05 эпизод"
+            Pattern.compile("(.+?)" + SEP_MANDATORY + "(20\\d{2}|19\\d{2}|\\d{1,2})" + SEP_OPTIONAL + RU_SEASON_KW + "(?!\\p{L})" + SEP_OPTIONAL + "(1?\\d{1,3})" + SEP_OPTIONAL + RU_EPISODE_KW + "(?!\\p{L}).*", REGEX_FLAGS),
+            // Russian mixed format: "1 сезон серия 5", "1 сезон - эпизод 5"
+            Pattern.compile("(.+?)" + SEP_MANDATORY + "(20\\d{2}|19\\d{2}|\\d{1,2})" + SEP_OPTIONAL + RU_SEASON_KW + "(?!\\p{L})" + SEP_OPTIONAL + RU_EPISODE_KW + SEP_OPTIONAL + "(1?\\d{1,3})(?!\\d).*", REGEX_FLAGS),
+            // Russian mixed format: "сезон 1 5 серия", "сезон 2 - 07 эпизод"
+            Pattern.compile("(.+?)" + SEP_MANDATORY + RU_SEASON_KW + SEP_OPTIONAL + "(20\\d{2}|19\\d{2}|\\d{1,2})" + SEP_MANDATORY + "(1?\\d{1,3})" + SEP_OPTIONAL + RU_EPISODE_KW + "(?!\\p{L}).*", REGEX_FLAGS),
             // Disable following pattern since it makes L.627 or OSS 117 movies identified as TV serie
             // foo.103 and similar
             // Note: can detect movies that contain 3 digit numbers like "127 hours" or shows that have such numbers in their name like "zoey 101"
@@ -89,18 +104,20 @@ public final class ShowUtils {
             // 4-digit SSEE format e.g. "Battlestar Galactica - 0208 - Final cut" -> Season 2, Episode 8
             // Excludes year-prefixed numbers (19xx, 20xx) and resolution numbers preceded by 'x' (1920x1080)
             // Also reject compact numbers followed by an explicit release year, e.g. "Chambre 1408 (2007)" is a movie, not S14E08.
-            Pattern.compile("(.+?)" + SEP_MANDATORY + "(?!(?:19|20)\\d{2})(?<![xX])([0-9]{2})([0-9]{2})(?!\\d)(?!" + SEP_MANDATORY + "(?:19|20)\\d{2}(?:$|" + SEP_MANDATORY + "))" + SEP_MANDATORY + ".*", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("(.+?)" + SEP_MANDATORY + "(?!(?:19|20)\\d{2})(?<![xX])([0-9]{2})([0-9]{2})(?!\\d)(?!" + SEP_MANDATORY + "(?:19|20)\\d{2}(?:$|" + SEP_MANDATORY + "))" + SEP_MANDATORY + ".*", REGEX_FLAGS),
             // Daily shows The Talk 2023 05 05 XviD-AFG [eztv].mkv -> s2023e0505 ou s2023e(m*31+d)
-            Pattern.compile("(.+?)" + SEP_MANDATORY + "(20\\d{2}|19\\d{2}|\\d{1,2})" + SEP_MANDATORY + "((\\d{2})" + SEP_MANDATORY + "(\\d{2})(?!\\d)).*", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("(.+?)" + SEP_MANDATORY + "(20\\d{2}|19\\d{2}|\\d{1,2})" + SEP_MANDATORY + "((\\d{2})" + SEP_MANDATORY + "(\\d{2})(?!\\d)).*", REGEX_FLAGS),
             // Match show EXX -> one season?
-            Pattern.compile("(.+?)" + SEP_MANDATORY + "(?:(?:s|seas|season)" + SEP_OPTIONAL + "(20\\d{2}|19\\d{2}|\\d{1,2})){0}" + SEP_OPTIONAL + "(?:e|ep|episode)" + SEP_OPTIONAL + "(1?\\d{1,3})(?!\\d).*", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("(.+?)" + SEP_MANDATORY + "(?:" + SEASON_KW + SEP_OPTIONAL + "(20\\d{2}|19\\d{2}|\\d{1,2})){0}" + SEP_OPTIONAL + EPISODE_KW + SEP_OPTIONAL + "(1?\\d{1,3})(?!\\d).*", REGEX_FLAGS),
+            // Russian episode-only format with number before keyword: "Название - 05 серия", "Название 5 эпизод"
+            Pattern.compile("(.+?)" + SEP_MANDATORY + "(?:" + RU_SEASON_KW + SEP_OPTIONAL + "(20\\d{2}|19\\d{2}|\\d{1,2})){0}" + "(1?\\d{1,3})" + SEP_OPTIONAL + RU_EPISODE_KW + "(?!\\p{L}).*", REGEX_FLAGS),
 };
     // Name patterns which begin with the number of the episode
     private static final Pattern[] patternsEpisodeFirst = {
             // anything that starts with S 00 E 00, text after "-" getting ignored
-            Pattern.compile(SEP_OPTIONAL + "(?:s|seas|season)" + SEP_OPTIONAL + "(\\d{1,2})" + SEP_OPTIONAL + "(?:e|ep|episode)" + SEP_OPTIONAL + "(1?\\d{1,3})(?!\\d)" + SEP_OPTIONAL + "([^-]*+).*", Pattern.CASE_INSENSITIVE),
+            Pattern.compile(SEP_OPTIONAL + SEASON_KW + SEP_OPTIONAL + "(\\d{1,2})" + SEP_OPTIONAL + EPISODE_KW + SEP_OPTIONAL + "(1?\\d{1,3})(?!\\d)" + SEP_OPTIONAL + "([^-]*+).*", REGEX_FLAGS),
             // anything that starts with 00 x 00, text after "-" getting ignored like in "S01E15 - ShowName - Ignored - still ignored"
-            Pattern.compile(SEP_OPTIONAL + "(\\d{1,2})" + SEP_OPTIONAL + "x" + SEP_OPTIONAL + "(1?\\d{1,3})(?!\\d)" + SEP_OPTIONAL + "([^-]*+).*", Pattern.CASE_INSENSITIVE),
+            Pattern.compile(SEP_OPTIONAL + "(\\d{1,2})" + SEP_OPTIONAL + "x" + SEP_OPTIONAL + "(1?\\d{1,3})(?!\\d)" + SEP_OPTIONAL + "([^-]*+).*", REGEX_FLAGS),
         };
 
     public static String cleanUpName(String name) {
@@ -110,6 +127,8 @@ public final class ShowUtils {
         name = StringUtils.replaceAllChars(name, REPLACE_ME, ' ');
         // Strip out everything else in brackets <[{( .. )})>, most of the time teams names, etc
         name = StringUtils.replaceAll(name, "", BRACKETS);
+        // Strip known release/dubbing studio tags without touching season/episode markers
+        name = ReleaseStudioCleaner.stripReleaseStudios(name);
         // Collapse multiple consecutive spaces into single space
         name = name.replaceAll("\\s+", " ");
         return name.trim();
@@ -123,6 +142,8 @@ public final class ShowUtils {
     public static Map<String, String> parseShowName(String filename) {
         if (log.isDebugEnabled()) log.debug("parseShowName: {}", filename);
         String rawCountryOfOrigin = getCountryOfOrigin(filename).second;
+        // Strip tags like "(18+)" or "(официальный)" before separator cleanup turns "(18+)" into bare "18".
+        filename = PRE_CLEAN_PAREN_TAGS.matcher(filename).replaceAll(" ");
         filename = ParseUtils.cleanTvPatternInput(filename);
         final HashMap<String, String> buffer = new HashMap<String, String>();
         Pair<String, String> nameYear;

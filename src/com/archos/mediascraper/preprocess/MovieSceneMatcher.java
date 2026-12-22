@@ -80,6 +80,7 @@ class MovieSceneMatcher implements InputMatcher {
             if (ParseUtils.isValidYear(year)) {
                 String name = StringUtils.replaceAll(m.group(1), " ", JUNK_PATTERN);
                 name = ParseUtils.removeInnerAndOutterSeparatorJunk(name);
+                name = ReleaseStudioCleaner.stripReleaseStudios(name);
                 return new MovieSearchInfo(file, name, year);
             }
         }

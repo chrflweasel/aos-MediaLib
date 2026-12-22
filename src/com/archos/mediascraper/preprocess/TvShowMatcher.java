@@ -45,7 +45,7 @@ class TvShowMatcher implements InputMatcher {
     // Matches a season marker embedded anywhere in a segment (e.g. the ".S01" in "神雕侠侣.1995.S01"),
     // as opposed to isSeasonFolder below which requires the whole segment to be a season marker.
     private static final Pattern SEASON_TOKEN_ANYWHERE =
-            Pattern.compile("(?i)(?:^|[\\s._-])(?:s|seas|season|saison)[\\s._-]*\\d+");
+            Pattern.compile("(?iu)(?:^|[\\s._-])(?:(?:s|seas|season|saison|сезон|сез)[\\s._-]*\\d+|\\d+[\\s._-]*(?:сезон|сез)(?!\\p{L}))");
 
     @Override
     public boolean matchesFileInput(Uri fileInput, Uri simplifiedUri) {
@@ -96,7 +96,7 @@ class TvShowMatcher implements InputMatcher {
                     for (int i = 2; i <= 4; i++) {
                         if (size - i >= 0) {
                             String segment = segments.get(size - i);
-                            if (segment.matches("(?i)^(?:s|seas|season|saison)[\\s._-]*\\d+.*")) {
+                            if (segment.matches("(?iu)^(?:(?:s|seas|season|saison|сезон|сез)[\\s._-]*\\d+.*|\\d+[\\s._-]*(?:сезон|сез)(?!\\p{L}).*)")) {
                                 seasonFolderDepth = i;
                                 break;
                             }

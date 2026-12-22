@@ -136,12 +136,13 @@ class MovieDefaultMatcher implements InputMatcher {
         // try to remove more garbage, this time " garbage " syntax
         name = ParseUtils.cutOffBeforeFirstMatch(name, ParseUtils.GARBAGE_LOWERCASE);
 
-        name = name.trim();
+        name = ReleaseStudioCleaner.stripReleaseStudios(name.trim());
         // Clean originalName through the same garbage pipeline so it can be used as a TMDB query
         // (year stays embedded for "unstripped" searches per SCRAPE.md)
         originalName = ParseUtils.cutOffBeforeFirstMatch(originalName, ParseUtils.GARBAGE_CASESENSITIVE_PATTERNS);
         originalName = ParseUtils.removeInnerAndOutterSeparatorJunk(originalName);
         originalName = ParseUtils.cutOffBeforeFirstMatch(originalName + " ", ParseUtils.GARBAGE_LOWERCASE).trim();
+        originalName = ReleaseStudioCleaner.stripReleaseStudios(originalName);
         return new MovieSearchInfo(file, name, year, originalName, yearConfident, yearAtStart);
     }
 
